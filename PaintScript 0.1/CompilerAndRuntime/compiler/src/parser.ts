@@ -227,11 +227,17 @@ export function parse(tokens: Token[]): ProgramNode {
 
 		const name = expect("IDENT");
 
-		expect("ASSIGN");
+		const next = expectEither(
+			"ASSIGN",
+			"SEMICOLON"
+		);
 
-		const value = parseExpression();
+		let value: ExpressionNode | undefined;
 
-		expect("SEMICOLON");
+		if (next.type === "ASSIGN") {
+			value = parseExpression();
+			expect("SEMICOLON");
+		}
 
 		return {
 			type: "VariableDeclaration",

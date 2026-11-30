@@ -42,7 +42,7 @@ export type EventDeclarationNode = {
 export type VariableDeclarationNode = {
 	type: "VariableDeclaration";
 	name: string;
-	value: ExpressionNode;
+	value: ExpressionNode | null | undefined;
 	modifiers: string[];
 };
 
