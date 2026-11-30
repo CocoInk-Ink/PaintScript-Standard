@@ -77,6 +77,38 @@ export function lex(source: string): Token[] {
 			continue;
 		}
 
+		// Multi-line comments
+		if (
+			c === "/" &&
+			source[i + 1] === "*"
+		) {
+			i += 2;
+			column += 2;
+
+			while (
+				i < source.length &&
+				!(source[i] === "*" && source[i + 1] === "/")
+			) {
+				if (source[i] === "\n") {
+					line++;
+					column = 1;
+				} else {
+					column++;
+				}
+
+				i++;
+			}
+
+			if (i >= source.length) {
+				throw new Error("Unterminated multi-line comment");
+			}
+
+			i += 2;
+			column += 2;
+
+			continue;
+		}
+
 		// PaintScript options like version and current sprite.
 		if (c === "#") {
 			const startLine = line;
