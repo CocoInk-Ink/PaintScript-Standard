@@ -37,6 +37,21 @@ export function parse(tokens: Token[]): ProgramNode {
 		return token as Extract<Token, { type: T }>;
 	}
 
+	function expectEither<T extends Token["type"]>(
+		...types: T[]
+	): Extract<Token, { type: T }> {
+		const token = current();
+
+		if (types.includes(token.type as T)) {
+			advance();
+			return token as Extract<Token, { type: T }>;
+		}
+
+		throw new Error(
+			`Expected one of ${types.join(", ")} at line ${token.line}, column ${token.column}`
+		);
+	}
+
 	const declarations: DeclarationNode[] = [];
 
 	const options: {
