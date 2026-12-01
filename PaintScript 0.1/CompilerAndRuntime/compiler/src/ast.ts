@@ -42,7 +42,7 @@ export type EventDeclarationNode = {
 export type VariableDeclarationNode = {
 	type: "VariableDeclaration";
 	name: string;
-	value: ExpressionNode | null | undefined;
+	value: ExpressionNode;
 	modifiers: string[];
 };
 
@@ -60,7 +60,8 @@ export type ExpressionNode =
 	| IdentifierNode
 	| CallExpressionNode
 	| BinaryExpressionNode
-	| EventCallExpressionNode;
+	| EventCallExpressionNode
+	| NullType;
 
 export type CallExpressionNode = {
 	type: "CallExpression";
@@ -94,3 +95,8 @@ export type IdentifierNode = {
 	type: "Identifier";
 	name: string;
 };
+
+export type NullType = {
+	type: "empty";
+	value: null | undefined;
+}

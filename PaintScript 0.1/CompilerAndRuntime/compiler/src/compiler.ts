@@ -8,6 +8,9 @@ const code = `
 #Sprite Sprite_1
 
 global var name = "Nino";
+global var var1;
+
+/*
 global var f = function() {};
 global function func():void {}
 private var var1:Number = 4;
@@ -60,6 +63,7 @@ public const a = 5;
 
 // Activates on either message
 @receive message1, message2 {}
+*/
 `;
 
 try {

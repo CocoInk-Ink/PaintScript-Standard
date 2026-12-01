@@ -232,7 +232,11 @@ export function parse(tokens: Token[]): ProgramNode {
 			"SEMICOLON"
 		);
 
-		let value: ExpressionNode | undefined;
+		// Default to null
+		let value: ExpressionNode = {
+			type: "empty",
+			value: null
+		};
 
 		if (next.type === "ASSIGN") {
 			value = parseExpression();
