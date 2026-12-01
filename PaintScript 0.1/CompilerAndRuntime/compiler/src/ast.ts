@@ -50,7 +50,7 @@ export type VariableDeclarationNode = {
 export type ParameterNode = {
     name: string;
     paramType: string;
-    defaultValue?: ExpressionNode;
+    defaultValue?: ExpressionNode | null;
 }
 
 export type FunctionDeclarationNode = {
