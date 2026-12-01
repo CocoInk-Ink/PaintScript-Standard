@@ -353,6 +353,16 @@ export function lex(source: string): Token[] {
 					});
 					break;
 
+				case "empty":
+					tokens.push({
+						type: "empty",
+						value: null,
+						line: startLine,
+						column: startColumn,
+						position: startPosition
+					});
+					break;
+
 				// Modifiers
 				case "public":
 					tokens.push({

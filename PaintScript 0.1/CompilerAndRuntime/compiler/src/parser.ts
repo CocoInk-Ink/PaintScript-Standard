@@ -404,6 +404,13 @@ export function parse(tokens: Token[]): ProgramNode {
 				};
 			}
 
+			case "empty":
+				advance();
+				return {
+					type: "empty",
+					value: null
+				};
+
 			default:
 				throw new Error(
 					`Unexpected token ${token.type} at line ${token.line}, column ${token.column}`

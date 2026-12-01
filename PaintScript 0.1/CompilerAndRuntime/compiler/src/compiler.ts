@@ -10,6 +10,13 @@ const code = `
 global var name = "Nino";
 global var var1;
 
+public function add(num1, num2) {
+	return num1 + num2;
+}
+
+private var sum = add(num1, num2);
+private var null = empty;
+
 /*
 global var f = function() {};
 global function func():void {}

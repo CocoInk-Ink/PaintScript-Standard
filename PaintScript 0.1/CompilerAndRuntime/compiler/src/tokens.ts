@@ -25,6 +25,7 @@ export type Token =
 	| ({ type: "DIV"; value: "/" } & TokenLocation)
 	| ({ type: "OPTION"; value: string } & TokenLocation)
 	| ({ type: "MODIFIER"; value: string } & TokenLocation)
+	| ({ type: "empty"; value: null } & TokenLocation)
 	| ({ type: "VAR" } & TokenLocation)
 	| ({ type: "FUNCTION" } & TokenLocation)
 	| ({ type: "RETURN" } & TokenLocation)
