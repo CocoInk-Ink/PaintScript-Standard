@@ -1,6 +1,17 @@
 #PaintScript 0.1
 #Sprite Sprite_1
 
+@Keyup(key:KeyboardKey) {}
+@Keydown(key:KeyboardKey) {}
+
+// Any key up or down
+@Keydown {}
+@Keyup {}
+
+@Keydown SpaceKey, UpArrowKey, WKey {}
+@Keyup SpaceKey, UpArrowKey, WKey {}
+
+/*
 global var name = "Nino";
 global var var1;
 
@@ -26,13 +37,15 @@ private var divide:Function = strict function(num1:Number, num2:Number):Number {
 private function returnAny():* {}
 private function returnAny2() {}
 
-/*
 @Keyup(key:KeyboardKey) {}
 @Keydown(key:KeyboardKey) {}
 
 // Any key up or down
 @Keydown {}
 @Keyup {}
+
+@Keydown SpaceKey, UpArrowKey, WKey {}
+@Keyup SpaceKey, UpArrowKey, WKey {}
 
 @Start {
 	var1 = 7;

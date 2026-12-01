@@ -78,6 +78,7 @@ export type ExpressionNode =
 	| CallExpressionNode
 	| BinaryExpressionNode
 	| EventCallExpressionNode
+	| AssignmentExpressionNode
 	| NullType;
 
 export type CallExpressionNode = {
@@ -96,6 +97,12 @@ export type BinaryExpressionNode = {
 	operator: "+" | "-" | "*" | "/";
 	left: ExpressionNode;
 	right: ExpressionNode;
+};
+
+export type AssignmentExpressionNode = {
+    type: "AssignmentExpression";
+    target: IdentifierNode;
+    value: ExpressionNode;
 };
 
 export type NumberLiteralNode = {

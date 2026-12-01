@@ -136,11 +136,14 @@ export function parse(tokens: Token[]): ProgramNode {
 		if (
 			current().type === "IDENT" ||
 			current().type === "STRING" ||
-			current().type === "NUMBER"
+			current().type === "NUMBER" ||
+			current().type === "LPAREN" ||
+			current().type === "FUNCTION" ||
+			current().type === "MODIFIER"
 		) {
 			return parseExpressionStatement();
 		}
-
+		
 		throw new Error(
 			`Unexpected token ${current().type} at line ${current().line}, column ${current().column}`
 		);
@@ -365,7 +368,33 @@ export function parse(tokens: Token[]): ProgramNode {
 	}
 
 	function parseExpression(): ExpressionNode {
-		return parseAddition();
+		return parseAssignment();
+	}
+
+	function parseAssignment(): ExpressionNode {
+
+		const left = parseAddition();
+
+		if (current().type === "ASSIGN") {
+
+			if (left.type !== "Identifier") {
+				throw new Error(
+					`Invalid assignment target at line ${current().line}, column ${current().column}`
+				);
+			}
+
+			advance();
+
+			const value = parseAssignment();
+
+			return {
+				type: "AssignmentExpression",
+				target: left,
+				value
+			};
+		}
+
+		return left;
 	}
 
 	function parseAddition(): ExpressionNode {
