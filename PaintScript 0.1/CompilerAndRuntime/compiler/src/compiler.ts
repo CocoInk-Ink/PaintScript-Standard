@@ -17,13 +17,22 @@ public function add(num1, num2) {
 private var sum = add(num1, num2);
 private var null = empty;
 
-/*
+
 global var f = function() {};
 global function func():void {}
 private var var1:Number = 4;
 private var var2;
-public const a = 5;
+// public const a = 5;
 
+// Weird syntax, but allowed unless the strict param modifier is active. In that case no param is optional unless otherwise stated, and they can only appear after required params.
+private function subtract(num1:Number = 0, num2:Number) { return num1 - num2; };
+private var multiply:Function = function(num1:Number, num2:Number):Number { return num1 * num2; };
+private var divide:Function = strict function(num1:Number, num2:Number):Number { return num1 / num2; };
+
+private function returnAny():* {}
+private function returnAny2() {}
+
+/*
 @Keyup(key:KeyboardKey) {}
 @Keydown(key:KeyboardKey) {}
 
@@ -75,7 +84,11 @@ public const a = 5;
 
 try {
 	const tokens = lex(code);
-	console.log(tokens);
+	console.log("[");
+	for (let t of tokens) {
+		console.log("", "", "", "", t);
+	}
+	console.log("]");
 
 	const program = parse(tokens);
 

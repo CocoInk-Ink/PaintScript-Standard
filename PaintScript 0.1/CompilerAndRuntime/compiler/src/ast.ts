@@ -42,21 +42,38 @@ export type EventDeclarationNode = {
 export type VariableDeclarationNode = {
 	type: "VariableDeclaration";
 	name: string;
+	varType: string;
 	value: ExpressionNode;
 	modifiers: string[];
 };
 
+export type ParameterNode = {
+    name: string;
+    paramType: string;
+    defaultValue?: ExpressionNode;
+}
+
 export type FunctionDeclarationNode = {
 	type: "FunctionDeclaration";
 	name: string;
+	returnType: string;
 	modifiers: string[];
-	params: string[];
+	params: ParameterNode[];
+	body: StatementNode[];
+};
+
+export type FunctionLiteralNode = {
+	type: "FunctionLiteral";
+	returnType: string;
+	modifiers: string[];
+	params: ParameterNode[];
 	body: StatementNode[];
 };
 
 export type ExpressionNode =
 	| NumberLiteralNode
 	| StringLiteralNode
+	| FunctionLiteralNode
 	| IdentifierNode
 	| CallExpressionNode
 	| BinaryExpressionNode
@@ -70,15 +87,15 @@ export type CallExpressionNode = {
 };
 
 export type EventCallExpressionNode = {
-    type: "EventCallExpression";
-    name: string;
+	type: "EventCallExpression";
+	name: string;
 };
 
 export type BinaryExpressionNode = {
-    type: "BinaryExpression";
-    operator: "+" | "-" | "*" | "/";
-    left: ExpressionNode;
-    right: ExpressionNode;
+	type: "BinaryExpression";
+	operator: "+" | "-" | "*" | "/";
+	left: ExpressionNode;
+	right: ExpressionNode;
 };
 
 export type NumberLiteralNode = {

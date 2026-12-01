@@ -4,7 +4,8 @@ import type { Token } from "./tokens.js";
 import {
 	ProgramNode, StatementNode, VariableDeclarationNode, ExpressionNode, NumberLiteralNode,
 	StringLiteralNode, IdentifierNode, FunctionDeclarationNode, DeclarationNode, EventDeclarationNode,
-	ReturnStatementNode, ExpressionStatementNode, CallExpressionNode, EventCallExpressionNode
+	ReturnStatementNode, ExpressionStatementNode, CallExpressionNode, EventCallExpressionNode,
+	FunctionLiteralNode, ParameterNode
 } from "./ast.js";
 
 export function parse(tokens: Token[]): ProgramNode {
@@ -28,7 +29,7 @@ export function parse(tokens: Token[]): ProgramNode {
 
 		if (token.type !== type) {
 			throw new Error(
-				`Expected ${type} at line ${token.line}, column ${token.column}`
+				`Expected ${type} got ${token.type} at line ${token.line}, column ${token.column}`
 			);
 		}
 
@@ -48,7 +49,7 @@ export function parse(tokens: Token[]): ProgramNode {
 		}
 
 		throw new Error(
-			`Expected one of ${types.join(", ")} at line ${token.line}, column ${token.column}`
+			`Expected one of ${types.join(", ")} got ${token.type} at line ${token.line}, column ${token.column}`
 		);
 	}
 
@@ -185,19 +186,36 @@ export function parse(tokens: Token[]): ProgramNode {
 		expect("FUNCTION");
 		const name = expect("IDENT").value;
 
-		const params: string[] = [];
+		const params: ParameterNode[] = [];
 
 		// Params
 		expect("LPAREN");
 
-		while (current().type !== "RPAREN" && current().type !== "EOF") {
-			params.push(expect("IDENT").value);
+		while (
+			current().type !== "RPAREN" &&
+			current().type !== "EOF"
+		) {
+			params.push(parseParameter());
+
 			if (current().type === "COMMA") {
 				advance();
 			}
 		}
 
 		expect("RPAREN");
+
+		let returnType = "*";
+
+		if (current().type === "COLON") {
+			advance();
+
+			if (current().type === "MUL") {
+				advance();
+				returnType = "*";
+			} else {
+				returnType = expect("IDENT").value;
+			}
+		}
 
 		expect("LBRACE");
 
@@ -217,7 +235,92 @@ export function parse(tokens: Token[]): ProgramNode {
 			name,
 			body,
 			params,
-			modifiers: modifiers
+			modifiers: modifiers,
+			returnType
+		};
+	}
+
+	function parseFunctionLiteral(modifiers: string[] = []): FunctionLiteralNode {
+		expect("FUNCTION");
+
+		const params: ParameterNode[] = [];
+
+		expect("LPAREN");
+
+		while (
+			current().type !== "RPAREN" &&
+			current().type !== "EOF"
+		) {
+			params.push(parseParameter());
+
+			if (current().type === "COMMA") {
+				advance();
+			}
+		}
+
+		expect("RPAREN");
+
+		let returnType = "*";
+
+		if (current().type === "COLON") {
+			advance();
+
+			if (current().type === "MUL") {
+				advance();
+				returnType = "*";
+			} else {
+				returnType = expect("IDENT").value;
+			}
+		}
+
+		expect("LBRACE");
+
+		const body: StatementNode[] = [];
+
+		while (
+			current().type !== "RBRACE" &&
+			current().type !== "EOF"
+		) {
+			body.push(parseStatement());
+		}
+
+		expect("RBRACE");
+
+		return {
+			type: "FunctionLiteral",
+			params,
+			returnType,
+			body,
+			modifiers
+		};
+	}
+
+	function parseParameter(): ParameterNode {
+		const name = expect("IDENT").value;
+
+		let paramType = "*";
+		let defaultValue: ExpressionNode | undefined;
+
+		if (current().type === "COLON") {
+			advance();
+
+			if (current().type === "MUL") {
+				advance();
+				paramType = "*";
+			} else {
+				paramType = expect("IDENT").value;
+			}
+		}
+
+		if (current().type === "ASSIGN") {
+			advance();
+			defaultValue = parseExpression();
+		}
+
+		return {
+			name,
+			paramType,
+			defaultValue
 		};
 	}
 
@@ -227,9 +330,10 @@ export function parse(tokens: Token[]): ProgramNode {
 
 		const name = expect("IDENT");
 
-		const next = expectEither(
+		let next = expectEither(
 			"ASSIGN",
-			"SEMICOLON"
+			"SEMICOLON",
+			"COLON"
 		);
 
 		// Default to null
@@ -237,6 +341,14 @@ export function parse(tokens: Token[]): ProgramNode {
 			type: "empty",
 			value: null
 		};
+
+		let varType: string = "*";
+
+		if (next.type === "COLON") {
+			varType = expect("IDENT").value;
+
+			next = expectEither("ASSIGN", "SEMICOLON");
+		}
 
 		if (next.type === "ASSIGN") {
 			value = parseExpression();
@@ -247,7 +359,8 @@ export function parse(tokens: Token[]): ProgramNode {
 			type: "VariableDeclaration",
 			name: name.value,
 			value,
-			modifiers
+			modifiers,
+			varType
 		};
 	}
 
@@ -410,6 +523,25 @@ export function parse(tokens: Token[]): ProgramNode {
 					type: "empty",
 					value: null
 				};
+
+			case "FUNCTION":
+				return parseFunctionLiteral();
+
+			case "MODIFIER": {
+
+				const modifiers = parseModifiers();
+
+				if (current().type === "FUNCTION") {
+
+					const func = parseFunctionLiteral(modifiers);
+
+					return func;
+				}
+
+				throw new Error(
+					`Unexpected modifier, only "strict" supported here. ${modifiers.join(", ")}`
+				);
+			}
 
 			default:
 				throw new Error(
