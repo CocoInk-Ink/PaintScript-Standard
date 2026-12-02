@@ -13,7 +13,7 @@ export type ProgramNode = {
 
 // Top level declarations
 export type DeclarationNode =
-	| EventDeclarationNode
+	| EventHandlerNode
 	| FunctionDeclarationNode
 	| VariableDeclarationNode;
 
@@ -33,9 +33,10 @@ export type ExpressionStatementNode = {
 	expression: ExpressionNode;
 };
 
-export type EventDeclarationNode = {
-	type: "EventDeclaration";
-	name: string;
+export type EventHandlerNode = {
+	type: "EventHandler";
+	name: string; // Event name
+	params: ParameterNode[]; filters: string[]; // Basically do the same thing in a way same.
 	body: StatementNode[];
 };
 
@@ -48,9 +49,9 @@ export type VariableDeclarationNode = {
 };
 
 export type ParameterNode = {
-    name: string;
-    paramType: string;
-    defaultValue?: ExpressionNode | null;
+	name: string;
+	paramType: string;
+	defaultValue?: ExpressionNode | null;
 }
 
 export type FunctionDeclarationNode = {
@@ -100,9 +101,9 @@ export type BinaryExpressionNode = {
 };
 
 export type AssignmentExpressionNode = {
-    type: "AssignmentExpression";
-    target: IdentifierNode;
-    value: ExpressionNode;
+	type: "AssignmentExpression";
+	target: IdentifierNode;
+	value: ExpressionNode;
 };
 
 export type NumberLiteralNode = {

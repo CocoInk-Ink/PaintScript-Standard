@@ -1,0 +1,78 @@
+// Slot use
+
+var a = 5; // Let's use an example slot, 0x0002 = 5
+var b = a; // b points to 0x0002
+
+// Instead of checking if values point to each other, check if they point to the slot.
+
+a = 3; // slot 0x0002 is freed and replaced with 0x0003. Or maybe the value in the slot should change as well for shared support
+
+// When every variable that references that slot disappears, the slot is freed.
+
+b = copy(a); // Point to a new variable slot with the same value.
+
+// This creates a shared reference object
+var c = d;
+var d = c;
+
+/*
+	0x0004 ref = [c, d, 0x0005]
+	0x0005 value
+*/
+
+c = 4; // Sets value to 0x0005
+
+// When it goes out of scope, it gets freed.
+
+unlink c, d; // Unlink variables
+
+/*
+	0x0004 = 4
+	0x0005 = 4
+*/
+
+// If a circler dependency is found, create a Shared Reference Object (SRO)
+var e = f;
+var f = g;
+var g = h;
+var h = e;
+
+/*
+	0x0004 = 0x0008 (e)
+	0x0005 = 0x0008 (f)
+	0x0006 = 0x0008 (h)
+	0x0007 = 0x0008 (e)
+	0x0008 = null; (value)
+*/
+
+// Assigning any of these variables will only update the value address.
+
+g = 5; // value = 5, all references update.
+
+/*
+	0x0004 = 0x0008 (e)
+	0x0005 = 0x0008 (f)
+	0x0006 = 0x0008 (h)
+	0x0007 = 0x0008 (e)
+	0x0008 = 5; (value)
+*/
+
+unlink f;
+
+/*
+	0x0004 = 0x0008 (e)
+	0x0005 = null (f) // becomes null
+	0x0006 = 0x0008 (h)
+	0x0007 = 0x0008 (e)
+	0x0008 = 5; (value)
+*/
+
+f = copy(e);
+
+/*
+	0x0004 = 0x0008 (e)
+	0x0005 = 5 (f) // becomes null, and detaches
+	0x0006 = 0x0008 (h)
+	0x0007 = 0x0008 (e)
+	0x0008 = 5; (value)
+*/

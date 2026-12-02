@@ -7,6 +7,7 @@ const code = `
 #PaintScript 0.1
 #Sprite Sprite_1
 
+/* *
 @Start {
 	var a;
 
@@ -16,7 +17,7 @@ const code = `
 	b = function():* {};
 }
 
-/* *
+/* */
 @Keyup(key:KeyboardKey) {}
 @Keydown(key:KeyboardKey) {}
 

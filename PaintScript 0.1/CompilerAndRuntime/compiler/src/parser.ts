@@ -3,7 +3,7 @@
 import type { Token } from "./tokens.js";
 import {
 	ProgramNode, StatementNode, VariableDeclarationNode, ExpressionNode, NumberLiteralNode,
-	StringLiteralNode, IdentifierNode, FunctionDeclarationNode, DeclarationNode, EventDeclarationNode,
+	StringLiteralNode, IdentifierNode, FunctionDeclarationNode, DeclarationNode, EventHandlerNode,
 	ReturnStatementNode, ExpressionStatementNode, CallExpressionNode, EventCallExpressionNode,
 	FunctionLiteralNode, ParameterNode
 } from "./ast.js";
@@ -143,7 +143,7 @@ export function parse(tokens: Token[]): ProgramNode {
 		) {
 			return parseExpressionStatement();
 		}
-		
+
 		throw new Error(
 			`Unexpected token ${current().type} at line ${current().line}, column ${current().column}`
 		);
@@ -161,9 +161,39 @@ export function parse(tokens: Token[]): ProgramNode {
 		};
 	}
 
-	function parseEvent(): EventDeclarationNode {
+	function parseEvent(): EventHandlerNode {
 
 		const event = expect("EVENT");
+
+		const params: ParameterNode[] = [];
+		const filters: string[] = [];
+
+		let useParams: boolean = false; // If we don't use params, then we could use filters.
+
+		if (current().type === "LPAREN") {
+			useParams = true;
+			advance();
+
+			while (
+				current().type !== "RPAREN" &&
+				current().type !== "EOF"
+			) {
+				params.push(parseParameter(false));
+
+				if (current().type === "COMMA") {
+					advance();
+				}
+			}
+
+			expect("RPAREN");
+		}
+
+		while (current().type === "IDENT") {
+			if (useParams) throw new Error("Can't use both filters and params!");
+			filters.push((current() as Extract<Token, { type: "IDENT" }>).value);
+			advance();
+			if (current().type === "COMMA") { advance(); continue; }
+		}
 
 		expect("LBRACE");
 
@@ -178,9 +208,105 @@ export function parse(tokens: Token[]): ProgramNode {
 
 		expect("RBRACE");
 
+		// Lastly check if event is valid.
+
+		const events = [
+			{
+				name: "Start",
+				canUseParams: false,
+				canUseFilters: false
+			},
+
+			{
+				name: "Keyup",
+				canUseParams: true,
+				canUseFilters: true
+			},
+			{
+				name: "Keydown",
+				canUseParams: true,
+				canUseFilters: true
+			},
+			{
+				name: "receive",
+				canUseParams: false,
+				canUseFilters: true
+			},
+			{
+				name: "MouseDown",
+				canUseParams: true,
+				canUseFilters: false
+			},
+			{
+				name: "MouseUp",
+				canUseParams: true,
+				canUseFilters: false
+			},
+			{
+				name: "Click",
+				canUseParams: false,
+				canUseFilters: false
+			},
+			{
+				name: "MouseOver",
+				canUseParams: true,
+				canUseFilters: true
+			},
+			{
+				name: "MouseOut",
+				canUseParams: true,
+				canUseFilters: true
+			},
+			{
+				name: "WhenSoundPlay",
+				canUseParams: false,
+				canUseFilters: true
+			},
+			{
+				name: "WhenSoundStop",
+				canUseParams: false,
+				canUseFilters: true
+			},
+			{
+				name: "WhenNetRequestSent",
+				canUseParams: false,
+				canUseFilters: false
+			},
+			{
+				name: "WhenNetRequestRespond",
+				canUseParams: false,
+				canUseFilters: false
+			},
+			{
+				name: "refresh",
+				canUseParams: false,
+				canUseFilters: false
+			}
+		];
+
+		// Check if events are correct. The type checker will check the rest later.
+		const eventInfo =
+			events.find(e => e.name === event.value);
+
+		if (!eventInfo) {
+			throw new Error(
+				"Not a valid event! For custom events, use '@receive MessageName {}'"
+			);
+		}
+
+		if (!eventInfo.canUseFilters && filters.length > 0) {
+			throw new Error("Event does not support filters!");
+		}
+
+		if (!eventInfo.canUseParams && params.length > 0) {
+			throw new Error("Event does not support params!");
+		}
+
 		return {
-			type: "EventDeclaration",
+			type: "EventHandler",
 			name: event.value,
+			params,
+			filters,
 			body
 		};
 	}
@@ -298,7 +424,7 @@ export function parse(tokens: Token[]): ProgramNode {
 		};
 	}
 
-	function parseParameter(): ParameterNode {
+	function parseParameter(canAssign: boolean = true): ParameterNode {
 		const name = expect("IDENT").value;
 
 		let paramType = "*";
@@ -316,6 +442,7 @@ export function parse(tokens: Token[]): ProgramNode {
 		}
 
 		if (current().type === "ASSIGN") {
+			if (!canAssign) throw new Error("Parameter cannot be assigned");
 			advance();
 			defaultValue = parseExpression();
 		}
