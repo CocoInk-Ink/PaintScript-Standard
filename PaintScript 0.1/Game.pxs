@@ -223,7 +223,7 @@ function SetSpriteSkin() {
 }
 
 function HandleKeys() {
-	const jumpKeyPressed:Boolean = isKeyPressed("Space") || isKeyPressed("W"), isKeyPressed("Up Arrow");
+	const jumpKeyPressed:Boolean = isKeyPressed("Space") || isKeyPressed("W") || isKeyPressed("Up Arrow");
 
 	if (jumpKeyPressed && jumpKey < 2) {
 		gravity = 20;

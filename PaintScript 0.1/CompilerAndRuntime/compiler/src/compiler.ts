@@ -1,52 +1,442 @@
-// compiler.ts
-
 import { lex } from "./lexer";
+import {
+	DeclarationNode,
+	EventHandlerNode,
+	ExpressionNode,
+	FunctionDeclarationNode,
+	ProgramNode,
+	StatementNode,
+	VariableDeclarationNode
+} from "./ast";
 import { parse } from "./parser";
 
-const code = `
-#PaintScript 0.1
-#Sprite Sprite_1
+type Instruction = {
+	op: string;
+	fields: Record<string, unknown>;
+};
 
-/* *
-@Start {
-	var a;
-
-	a = 5;
-
-	var b;
-	b = function():* {};
+function literal(type: string, value: unknown) {
+	return { kind: "literal", type, value };
 }
 
-/* */
-@Keyup(key:KeyboardKey) {}
-@Keydown(key:KeyboardKey) {}
+function memberName(instanceName: string, method: string) {
+	return {
+		kind: "member",
+		args: [literal("String", instanceName), literal("String", method)]
+	};
+}
 
-// Any key up or down
-@Keydown {}
-@Keyup {}
-
-@Keydown SpaceKey, UpArrowKey, WKey {}
-@Keyup SpaceKey, UpArrowKey, WKey {}
-/* */
-`;
-
-try {
-	const tokens = lex(code);
-	console.log("[");
-	for (let t of tokens) {
-		console.log("", "", "", "", t);
+function expressionToIR(expression: ExpressionNode, instanceName: string): unknown {
+	switch (expression.type) {
+		case "NumberLiteral":
+			return literal("Number", expression.value);
+		case "StringLiteral":
+			return literal("String", expression.value);
+		case "BooleanLiteral":
+			return literal("Boolean", expression.value);
+		case "empty":
+			return literal("*", null);
+		case "Identifier":
+			return expression.name === "this"
+				? { kind: "this" }
+				: { kind: "var", name: expression.name };
+		case "BinaryExpression":
+			return {
+				kind: "binary",
+				op: expression.operator,
+				left: expressionToIR(expression.left, instanceName),
+				right: expressionToIR(expression.right, instanceName)
+			};
+		case "UnaryExpression":
+			return {
+				kind: "unary",
+				op: expression.operator,
+				expr: expressionToIR(expression.expression, instanceName),
+				prefix: expression.prefix
+			};
+		case "TypeTestExpression":
+			return {
+				kind: "expression",
+				op: "is",
+				args: [
+					expressionToIR(expression.expression, instanceName),
+					{ kind: "type", value: expression.typeName }
+				]
+			};
+		case "AssignmentExpression":
+			return {
+				kind: "assignment",
+				op: expression.operator,
+				target: expressionToIR(expression.target, instanceName),
+				value: expressionToIR(expression.value, instanceName)
+			};
+		case "EventCallExpression":
+			return {
+				kind: "event_call",
+				name: expression.name,
+				args: expression.args.map(argument => expressionToIR(argument, instanceName))
+			};
+		case "CallExpression":
+			return {
+				kind: "call",
+				name: expression.name,
+				args: expression.args.map(argument => expressionToIR(argument, instanceName))
+			};
+		case "MemberExpression":
+			return {
+				kind: "property",
+				target: expressionToIR(expression.target, instanceName),
+				name: expression.name
+			};
+		case "IndexExpression":
+			return {
+				kind: "index",
+				target: expressionToIR(expression.target, instanceName),
+				index: expressionToIR(expression.index, instanceName)
+			};
+		case "MemberCallExpression":
+			return {
+				kind: "member",
+				target: expression.target.type === "Identifier" && expression.target.name === "this"
+					? instanceName
+					: expressionToIR(expression.target, instanceName),
+				method: expression.name,
+				args: expression.args.map(argument => expressionToIR(argument, instanceName))
+			};
+		case "ObjectLiteral": {
+			const properties: Record<string, unknown> = {};
+			for (const property of expression.properties) {
+				properties[property.name] = expressionToIR(property.value, instanceName);
+			}
+			return { kind: "object", properties };
+		}
+		case "FunctionLiteral":
+			return {
+				kind: "function",
+				parameters: expression.params.map(parameter => ({
+					name: parameter.name,
+					type: parameter.paramType
+				})),
+				returnType: expression.returnType,
+				code: expression.body.map(statement =>
+					statementToIR(statement, instanceName, new Set())
+				)
+			};
 	}
-	console.log("]");
+}
 
-	const program = parse(tokens);
+function toCallInstruction(
+	name: string | Record<string, unknown>,
+	args: ExpressionNode[],
+	instanceName: string
+): Instruction {
+	return {
+		op: "call",
+		fields: {
+			name,
+			args: args.map(argument => expressionToIR(argument, instanceName))
+		}
+	};
+}
 
-	console.log(
-		JSON.stringify(
-			program,
-			null,
-			4
-		)
+function variableMetadata(variable: VariableDeclarationNode, instanceName: string) {
+	return {
+		name: variable.name,
+		type: variable.varType,
+		value: expressionToIR(variable.value, instanceName),
+		isPublic: variable.modifiers.includes("public"),
+		isPrivate: variable.modifiers.includes("private"),
+		isConst: variable.modifiers.includes("const")
+	};
+}
+
+function typeBinding(statement: StatementNode, instanceName: string): Instruction[] {
+	if (
+		statement.type !== "IfStatement" ||
+		statement.condition.type !== "TypeTestExpression" ||
+		!statement.condition.bindingName
+	) {
+		return [];
+	}
+
+	return [{
+		op: "var",
+		fields: {
+			name: statement.condition.bindingName,
+			type: statement.condition.typeName,
+			value: {
+				kind: "cast",
+				type: statement.condition.typeName,
+				value: expressionToIR(statement.condition.expression, instanceName)
+			}
+		}
+	}];
+}
+
+function statementToIR(
+	statement: StatementNode,
+	instanceName: string,
+	functionNames: Set<string>
+): Instruction {
+	switch (statement.type) {
+		case "VariableDeclaration":
+			return {
+				op: "var",
+				fields: {
+					name: statement.name,
+					type: statement.varType,
+					value: expressionToIR(statement.value, instanceName),
+					isConst: statement.modifiers.includes("const")
+				}
+			};
+		case "FunctionDeclaration":
+			return {
+				op: "function",
+				fields: functionMetadata(statement, instanceName, functionNames)
+			};
+		case "IfStatement":
+			return {
+				op: "if",
+				fields: {
+					condition: expressionToIR(statement.condition, instanceName),
+					then: [
+						...typeBinding(statement, instanceName),
+						...statement.then.map(child => statementToIR(child, instanceName, functionNames))
+					],
+					else_if: statement.elseIf.map(branch => ({
+						condition: expressionToIR(branch.condition, instanceName),
+						code: branch.body.map(child => statementToIR(child, instanceName, functionNames))
+					})),
+					else: (statement.else ?? []).map(child =>
+						statementToIR(child, instanceName, functionNames)
+					)
+				}
+			};
+		case "RepeatStatement":
+			return {
+				op: "repeat",
+				fields: {
+					mode: statement.mode,
+					value: statement.value
+						? expressionToIR(statement.value, instanceName)
+						: null,
+					condition: statement.condition
+						? expressionToIR(statement.condition, instanceName)
+						: null,
+					body: statement.body.map(child => statementToIR(child, instanceName, functionNames))
+				}
+			};
+		case "ForStatement":
+			return {
+				op: "for",
+				fields: {
+					initialization: statement.initialization === null
+						? null
+						: statement.initialization.type === "VariableDeclaration"
+							? statementToIR(statement.initialization, instanceName, functionNames)
+							: expressionToIR(statement.initialization, instanceName),
+					condition: statement.condition
+						? expressionToIR(statement.condition, instanceName)
+						: null,
+					update: statement.update
+						? expressionToIR(statement.update, instanceName)
+						: null,
+					body: statement.body.map(child => statementToIR(child, instanceName, functionNames))
+				}
+			};
+		case "WaitStatement":
+			return statement.mode === "until"
+				? {
+					op: "wait_until",
+					fields: { condition: expressionToIR(statement.condition!, instanceName) }
+				}
+				: {
+					op: "wait",
+					fields: {
+						duration: statement.duration
+							? expressionToIR(statement.duration, instanceName)
+							: null,
+						unit: statement.unit
+							? expressionToIR(statement.unit, instanceName)
+							: null
+					}
+				};
+		case "BroadcastStatement":
+			return {
+				op: statement.wait ? "broadcastAndWait" : "broadcast",
+				fields: { message: statement.message }
+			};
+		case "ReturnStatement":
+			return {
+				op: "return",
+				fields: {
+					value: statement.value
+						? expressionToIR(statement.value, instanceName)
+						: null
+				}
+			};
+		case "ExpressionStatement": {
+			const expression = statement.expression;
+			if (expression.type === "EventCallExpression") {
+				return {
+					op: "event_call",
+					fields: {
+						name: expression.name,
+						args: expression.args.map(argument => expressionToIR(argument, instanceName))
+					}
+				};
+			}
+			if (expression.type === "AssignmentExpression") {
+				return {
+					op: "assign",
+					fields: {
+						target: expressionToIR(expression.target, instanceName),
+						operator: expression.operator,
+						value: expressionToIR(expression.value, instanceName)
+					}
+				};
+			}
+			if (expression.type === "CallExpression") {
+				if (
+					functionNames.has(expression.name) ||
+					["wait", "negative", "positive", "MessageExists"].includes(expression.name)
+				) {
+					return toCallInstruction(expression.name, expression.args, instanceName);
+				}
+				return toCallInstruction(
+					memberName(instanceName, expression.name),
+					expression.args,
+					instanceName
+				);
+			}
+			if (expression.type === "MemberCallExpression") {
+				const name = expression.target.type === "Identifier" && expression.target.name === "this"
+					? memberName(instanceName, expression.name)
+					: {
+						kind: "member",
+						target: expressionToIR(expression.target, instanceName),
+						method: expression.name
+					};
+				return toCallInstruction(name, expression.args, instanceName);
+			}
+			return {
+				op: "expression",
+				fields: { value: expressionToIR(expression, instanceName) }
+			};
+		}
+	}
+}
+
+function functionMetadata(
+	func: FunctionDeclarationNode,
+	instanceName: string,
+	functionNames: Set<string>
+) {
+	return {
+		name: func.name,
+		strict: func.modifiers.includes("strict"),
+		parameters: func.params.map(parameter => ({
+			name: parameter.name,
+			type: parameter.paramType,
+			defaultValue: parameter.defaultValue
+				? expressionToIR(parameter.defaultValue, instanceName)
+				: null
+		})),
+		returnType: func.returnType,
+		code: func.body.map(statement => statementToIR(statement, instanceName, functionNames)),
+		isPublic: func.modifiers.includes("public"),
+		isPrivate: func.modifiers.includes("private")
+	};
+}
+
+function eventName(event: EventHandlerNode): string {
+	return event.name;
+}
+
+function compileProgram(program: ProgramNode, spriteName: string, instanceName: string) {
+	const declarations: DeclarationNode[] = program.declarations;
+	const functions = declarations.filter(
+		(declaration): declaration is FunctionDeclarationNode =>
+			declaration.type === "FunctionDeclaration"
 	);
-} catch (error) {
-	console.log(error);
+	const functionNames = new Set(functions.map(func => func.name));
+	const globalVariables: Record<string, ReturnType<typeof variableMetadata>> = {};
+	const globalFunctions: Record<string, ReturnType<typeof functionMetadata>> = {};
+	const variables: Record<string, ReturnType<typeof variableMetadata>> = {};
+	const compiledFunctions: Record<string, ReturnType<typeof functionMetadata>> = {};
+	const events: Record<string, {
+		params: { name: string; type: string; defaultValue: unknown }[];
+		filters: unknown[];
+		code: Instruction[];
+	}[]> = {};
+
+	for (const declaration of declarations) {
+		if (declaration.type === "VariableDeclaration") {
+			const output = variableMetadata(declaration, instanceName);
+			if (declaration.modifiers.includes("global")) {
+				globalVariables[declaration.name] = output;
+			} else {
+				variables[declaration.name] = output;
+			}
+		} else if (declaration.type === "FunctionDeclaration") {
+			const output = functionMetadata(declaration, instanceName, functionNames);
+			if (declaration.modifiers.includes("global")) {
+				globalFunctions[declaration.name] = output;
+			} else {
+				compiledFunctions[declaration.name] = output;
+			}
+		} else {
+			const key = eventName(declaration);
+			events[key] ??= [];
+			events[key].push({
+				params: declaration.params.map(parameter => ({
+					name: parameter.name,
+					type: parameter.paramType,
+					defaultValue: parameter.defaultValue
+						? expressionToIR(parameter.defaultValue, instanceName)
+						: null
+				})),
+				filters: declaration.filters.map(filter => expressionToIR(filter, instanceName)),
+				code: declaration.body.map(statement =>
+					statementToIR(statement, instanceName, functionNames)
+				)
+			});
+		}
+	}
+
+	return {
+		version: program.options.find(option => option.name === "PaintScript")?.value ?? "0.1",
+		globals: { variables: globalVariables, functions: globalFunctions },
+		name: spriteName,
+		instance: instanceName,
+		variables,
+		functions: compiledFunctions,
+		events
+	};
+}
+
+export function compilePaintScript(
+	spriteName: string,
+	instanceName: string,
+	source: string,
+	filename = "script.pxs"
+): string {
+	try {
+		const program = parse(lex(source));
+		const declaredInstance = program.options.find(option => option.name === "Sprite")?.value.trim();
+		if (!declaredInstance) throw new Error("Missing #Sprite metadata.");
+		if (declaredInstance !== instanceName) {
+			throw new Error(
+				`Instance name '${instanceName}' does not match sprite metadata '${declaredInstance}'.`
+			);
+		}
+		if (!program.options.some(option => option.name === "PaintScript")) {
+			throw new Error("Missing #PaintScript metadata.");
+		}
+
+		return JSON.stringify(compileProgram(program, spriteName, instanceName));
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return `!Error! Failed to compile PaintScript source (${filename}): ${message}`;
+	}
 }

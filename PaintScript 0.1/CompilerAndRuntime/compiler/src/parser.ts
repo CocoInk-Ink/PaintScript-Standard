@@ -1,101 +1,90 @@
-// parse.ts
-
 import type { Token } from "./tokens.js";
 import {
-	ProgramNode, StatementNode, VariableDeclarationNode, ExpressionNode, NumberLiteralNode,
-	StringLiteralNode, IdentifierNode, FunctionDeclarationNode, DeclarationNode, EventHandlerNode,
-	ReturnStatementNode, ExpressionStatementNode, CallExpressionNode, EventCallExpressionNode,
-	FunctionLiteralNode, ParameterNode
+	AssignmentExpressionNode,
+	BroadcastStatementNode,
+	DeclarationNode,
+	EventHandlerNode,
+	ExpressionNode,
+	ForStatementNode,
+	FunctionDeclarationNode,
+	FunctionLiteralNode,
+	IfStatementNode,
+	ParameterNode,
+	ProgramNode,
+	RepeatStatementNode,
+	ReturnStatementNode,
+	StatementNode,
+	VariableDeclarationNode,
+	WaitStatementNode
 } from "./ast.js";
 
 export function parse(tokens: Token[]): ProgramNode {
-
 	let i = 0;
 
 	function current(): Token {
-		return tokens[i];
+		return tokens[i] ?? tokens[tokens.length - 1];
 	}
 
 	function advance(): Token {
-		i++;
-		return tokens[i];
+		const token = current();
+		if (token.type !== "EOF") i++;
+		return token;
 	}
 
-	function expect<T extends Token["type"]>(
-		type: T
-	): Extract<Token, { type: T }> {
-
+	function expect<T extends Token["type"]>(type: T): Extract<Token, { type: T }> {
 		const token = current();
-
 		if (token.type !== type) {
 			throw new Error(
-				`Expected ${type} got ${token.type} at line ${token.line}, column ${token.column}`
+				`Expected ${type}, got ${token.type} at line ${token.line}, column ${token.column}`
 			);
 		}
-
 		advance();
-
 		return token as Extract<Token, { type: T }>;
 	}
 
-	function expectEither<T extends Token["type"]>(
-		...types: T[]
-	): Extract<Token, { type: T }> {
+	function matchType(...types: Token["type"][]): Token | undefined {
+		if (!types.includes(current().type)) return undefined;
+		return advance();
+	}
+
+	function matchValue(...values: string[]): Token | undefined {
 		const token = current();
+		if (!("value" in token) || typeof token.value !== "string" || !values.includes(token.value)) return undefined;
+		return advance();
+	}
 
-		if (types.includes(token.type as T)) {
-			advance();
-			return token as Extract<Token, { type: T }>;
-		}
+	function isValue(value: string): boolean {
+		const token = current();
+		return "value" in token && token.value === value;
+	}
 
-		throw new Error(
-			`Expected one of ${types.join(", ")} got ${token.type} at line ${token.line}, column ${token.column}`
-		);
+	function fail(message: string): never {
+		const token = current();
+		throw new Error(`${message} at line ${token.line}, column ${token.column}`);
+	}
+
+	const options: ProgramNode["options"] = [];
+	while (current().type === "OPTION") {
+		const key = expect("OPTION");
+		const value = expect("IDENT");
+		options.push({ name: key.value, value: value.value.trim() });
 	}
 
 	const declarations: DeclarationNode[] = [];
-
-	const options: {
-		name: string;
-		value: string;
-	}[] = [];
-
-	while (current().type === "OPTION") {
-
-		const key = expect("OPTION");
-		const value = expect("IDENT");
-
-		options.push({
-			name: key.value,
-			value: value.value
-		});
-	}
-
-	// Main loop, top level statements only (Events, Vars, and Functions)
 	while (current().type !== "EOF") {
-
-		let mods: string[] = [];
-
 		if (current().type === "EVENT") {
 			declarations.push(parseEvent());
 			continue;
 		}
 
-		if (current().type === "MODIFIER") {
-			mods = parseModifiers();
-		}
-
+		const modifiers = parseModifiers();
 		if (current().type === "FUNCTION") {
-			declarations.push(parseFunction(mods));
-			continue;
+			declarations.push(parseFunction(modifiers));
+		} else if (current().type === "VAR" || current().type === "CONST") {
+			declarations.push(parseVariable(modifiers));
+		} else {
+			fail("Expected an event, function, or variable declaration");
 		}
-
-		if (current().type === "VAR") {
-			declarations.push(parseVariable(mods));
-			continue;
-		}
-
-		advance();
 	}
 
 	return {
@@ -106,392 +95,365 @@ export function parse(tokens: Token[]): ProgramNode {
 
 	function parseModifiers(): string[] {
 		const modifiers: string[] = [];
-
 		while (current().type === "MODIFIER") {
-			const modifier =
-				current() as Extract<Token, { type: "MODIFIER" }>;
-
-			modifiers.push(modifier.value);
-
-			advance();
+			const modifier = advance();
+			if ("value" in modifier && typeof modifier.value === "string") {
+				modifiers.push(modifier.value);
+			}
 		}
-
 		return modifiers;
 	}
 
-	function parseStatement(): StatementNode {
-
-		if (current().type === "VAR") {
-			return parseVariable();
-		}
-
-		if (current().type === "FUNCTION") {
-			return parseFunction();
-		}
-
-		if (current().type === "RETURN") {
-			return parseReturn();
-		}
-
-		if (
-			current().type === "IDENT" ||
-			current().type === "STRING" ||
-			current().type === "NUMBER" ||
-			current().type === "LPAREN" ||
-			current().type === "FUNCTION" ||
-			current().type === "MODIFIER"
-		) {
-			return parseExpressionStatement();
-		}
-
-		throw new Error(
-			`Unexpected token ${current().type} at line ${current().line}, column ${current().column}`
-		);
-	}
-
-	function parseExpressionStatement(): ExpressionStatementNode {
-
-		const expression = parseExpression();
-
-		expect("SEMICOLON");
-
-		return {
-			type: "ExpressionStatement",
-			expression
-		};
-	}
-
 	function parseEvent(): EventHandlerNode {
-
 		const event = expect("EVENT");
+		const name = canonicalEventName(event.value);
+		if (!name) fail(`Not a valid event '${event.value}'`);
 
 		const params: ParameterNode[] = [];
-		const filters: string[] = [];
+		const filters: ExpressionNode[] = [];
 
-		let useParams: boolean = false; // If we don't use params, then we could use filters.
+		if (matchType("LPAREN")) {
+			const hasTypedParams =
+				current().type === "IDENT" &&
+				tokens[i + 1]?.type === "COLON";
 
-		if (current().type === "LPAREN") {
-			useParams = true;
-			advance();
-
-			while (
-				current().type !== "RPAREN" &&
-				current().type !== "EOF"
-			) {
-				params.push(parseParameter(false));
-
-				if (current().type === "COMMA") {
-					advance();
+			if (hasTypedParams) {
+				while (current().type !== "RPAREN" && current().type !== "EOF") {
+					params.push(parseParameter(false));
+					if (!matchType("COMMA")) break;
+				}
+			} else {
+				while (current().type !== "RPAREN" && current().type !== "EOF") {
+					filters.push(parseExpression());
+					if (!matchType("COMMA")) break;
 				}
 			}
-
 			expect("RPAREN");
-		}
-
-		while (current().type === "IDENT") {
-			if (useParams) throw new Error("Can't use both filters and params!");
-			filters.push((current() as Extract<Token, { type: "IDENT" }>).value);
-			advance();
-			if (current().type === "COMMA") { advance(); continue; }
-		}
-
-		expect("LBRACE");
-
-		const body: StatementNode[] = [];
-
-		while (
-			current().type !== "RBRACE" &&
-			current().type !== "EOF"
-		) {
-			body.push(parseStatement());
-		}
-
-		expect("RBRACE");
-
-		// Lastly check if event is valid.
-
-		const events = [
-			{
-				name: "Start",
-				canUseParams: false,
-				canUseFilters: false
-			},
-
-			{
-				name: "Keyup",
-				canUseParams: true,
-				canUseFilters: true
-			},
-			{
-				name: "Keydown",
-				canUseParams: true,
-				canUseFilters: true
-			},
-			{
-				name: "receive",
-				canUseParams: false,
-				canUseFilters: true
-			},
-			{
-				name: "MouseDown",
-				canUseParams: true,
-				canUseFilters: false
-			},
-			{
-				name: "MouseUp",
-				canUseParams: true,
-				canUseFilters: false
-			},
-			{
-				name: "Click",
-				canUseParams: false,
-				canUseFilters: false
-			},
-			{
-				name: "MouseOver",
-				canUseParams: true,
-				canUseFilters: true
-			},
-			{
-				name: "MouseOut",
-				canUseParams: true,
-				canUseFilters: true
-			},
-			{
-				name: "WhenSoundPlay",
-				canUseParams: false,
-				canUseFilters: true
-			},
-			{
-				name: "WhenSoundStop",
-				canUseParams: false,
-				canUseFilters: true
-			},
-			{
-				name: "WhenNetRequestSent",
-				canUseParams: false,
-				canUseFilters: false
-			},
-			{
-				name: "WhenNetRequestRespond",
-				canUseParams: false,
-				canUseFilters: false
-			},
-			{
-				name: "refresh",
-				canUseParams: false,
-				canUseFilters: false
+		} else {
+			while (current().type === "IDENT") {
+				filters.push(parsePostfix());
+				if (!matchType("COMMA")) break;
 			}
-		];
-
-		// Check if events are correct. The type checker will check the rest later.
-		const eventInfo =
-			events.find(e => e.name === event.value);
-
-		if (!eventInfo) {
-			throw new Error(
-				"Not a valid event! For custom events, use '@receive MessageName {}'"
-			);
 		}
 
-		if (!eventInfo.canUseFilters && filters.length > 0) {
-			throw new Error("Event does not support filters!");
+		if (params.length > 0 && filters.length > 0) {
+			fail("An event cannot have both parameters and filters");
+		}
+		if (params.length > 0 && !eventAllowsParams(name)) {
+			fail(`Event '${name}' does not support parameters`);
+		}
+		if (filters.length > 0 && !eventAllowsFilters(name)) {
+			fail(`Event '${name}' does not support filters`);
 		}
 
-		if (!eventInfo.canUseParams && params.length > 0) {
-			throw new Error("Event does not support params!");
-		}
-
+		const body = parseBlock();
 		return {
 			type: "EventHandler",
-			name: event.value,
+			name,
 			params,
 			filters,
 			body
 		};
 	}
 
+	function canonicalEventName(name: string): string | undefined {
+		const names: Record<string, string> = {
+			start: "Start",
+			receive: "receive",
+			onclick: "OnClick",
+			click: "OnClick",
+			keydown: "KeyDown",
+			keyup: "KeyUp",
+			mousedown: "MouseDown",
+			mouseup: "MouseUp",
+			mouseover: "MouseOver",
+			mouseout: "MouseOut",
+			whensoundplay: "WhenSoundPlay",
+			whensoundstop: "WhenSoundStop",
+			whennetrequestsent: "WhenNetRequestSent",
+			whennetrequestrespond: "WhenNetRequestRespond",
+			refresh: "Refresh"
+		};
+		return names[name.toLowerCase()];
+	}
+
+	function eventAllowsParams(name: string): boolean {
+		return ["KeyDown", "KeyUp", "MouseDown", "MouseUp", "MouseOver", "MouseOut"].includes(name);
+	}
+
+	function eventAllowsFilters(name: string): boolean {
+		return ["receive", "KeyDown", "KeyUp", "MouseOver", "MouseOut", "WhenSoundPlay", "WhenSoundStop"].includes(name);
+	}
+
 	function parseFunction(modifiers: string[] = []): FunctionDeclarationNode {
 		expect("FUNCTION");
 		const name = expect("IDENT").value;
-
-		const params: ParameterNode[] = [];
-
-		// Params
-		expect("LPAREN");
-
-		while (
-			current().type !== "RPAREN" &&
-			current().type !== "EOF"
-		) {
-			params.push(parseParameter());
-
-			if (current().type === "COMMA") {
-				advance();
-			}
-		}
-
-		expect("RPAREN");
-
-		let returnType = "*";
-
-		if (current().type === "COLON") {
-			advance();
-
-			if (current().type === "MUL") {
-				advance();
-				returnType = "*";
-			} else {
-				returnType = expect("IDENT").value;
-			}
-		}
-
-		expect("LBRACE");
-
-		// Body
-		const body: StatementNode[] = [];
-		while (
-			current().type !== "RBRACE" &&
-			current().type !== "EOF"
-		) {
-			body.push(parseStatement());
-		}
-
-		expect("RBRACE");
+		const params = parseParameters();
+		const returnType = parseOptionalReturnType();
+		const body = parseBlock();
+		matchType("SEMICOLON");
 
 		return {
 			type: "FunctionDeclaration",
 			name,
-			body,
+			returnType,
+			modifiers,
 			params,
-			modifiers: modifiers,
-			returnType
+			body
 		};
 	}
 
 	function parseFunctionLiteral(modifiers: string[] = []): FunctionLiteralNode {
 		expect("FUNCTION");
-
-		const params: ParameterNode[] = [];
-
-		expect("LPAREN");
-
-		while (
-			current().type !== "RPAREN" &&
-			current().type !== "EOF"
-		) {
-			params.push(parseParameter());
-
-			if (current().type === "COMMA") {
-				advance();
-			}
-		}
-
-		expect("RPAREN");
-
-		let returnType = "*";
-
-		if (current().type === "COLON") {
-			advance();
-
-			if (current().type === "MUL") {
-				advance();
-				returnType = "*";
-			} else {
-				returnType = expect("IDENT").value;
-			}
-		}
-
-		expect("LBRACE");
-
-		const body: StatementNode[] = [];
-
-		while (
-			current().type !== "RBRACE" &&
-			current().type !== "EOF"
-		) {
-			body.push(parseStatement());
-		}
-
-		expect("RBRACE");
-
-		return {
-			type: "FunctionLiteral",
-			params,
-			returnType,
-			body,
-			modifiers
-		};
+		const params = parseParameters();
+		const returnType = parseOptionalReturnType();
+		const body = parseBlock();
+		return { type: "FunctionLiteral", returnType, modifiers, params, body };
 	}
 
-	function parseParameter(canAssign: boolean = true): ParameterNode {
-		const name = expect("IDENT").value;
+	function parseParameters(): ParameterNode[] {
+		expect("LPAREN");
+		const params: ParameterNode[] = [];
+		while (current().type !== "RPAREN" && current().type !== "EOF") {
+			params.push(parseParameter());
+			if (!matchType("COMMA")) break;
+		}
+		expect("RPAREN");
+		return params;
+	}
 
+	function parseParameter(canAssign = true): ParameterNode {
+		const name = expect("IDENT").value;
 		let paramType = "*";
 		let defaultValue: ExpressionNode | undefined;
 
-		if (current().type === "COLON") {
-			advance();
-
-			if (current().type === "MUL") {
-				advance();
-				paramType = "*";
-			} else {
-				paramType = expect("IDENT").value;
-			}
-		}
-
-		if (current().type === "ASSIGN") {
-			if (!canAssign) throw new Error("Parameter cannot be assigned");
-			advance();
+		if (matchType("COLON")) paramType = parseType();
+		if (consumeOperator("=")) {
+			if (!canAssign) fail("Event parameters cannot have default values");
 			defaultValue = parseExpression();
 		}
 
-		return {
-			name,
-			paramType,
-			defaultValue
-		};
+		return { name, paramType, defaultValue };
 	}
 
-	function parseVariable(modifiers: string[] = []): VariableDeclarationNode {
+	function parseOptionalReturnType(): string {
+		if (!matchType("COLON")) return "*";
+		return parseType();
+	}
 
-		expect("VAR");
+	function parseType(): string {
+		if (consumeOperator("*")) return "*";
+		return expect("IDENT").value;
+	}
 
-		const name = expect("IDENT");
+	function parseVariable(modifiers: string[] = [], requireTerminator = true): VariableDeclarationNode {
+		const declaration = advance();
+		if (declaration.type === "CONST") modifiers = [...modifiers, "const"];
 
-		let next = expectEither(
-			"ASSIGN",
-			"SEMICOLON",
-			"COLON"
-		);
+		const name = expect("IDENT").value;
+		let varType = "*";
+		if (matchType("COLON")) varType = parseType();
 
-		// Default to null
-		let value: ExpressionNode = {
-			type: "empty",
-			value: null
-		};
+		let value: ExpressionNode = { type: "empty", value: null };
+		if (consumeOperator("=")) value = parseExpression();
+		else if (declaration.type === "CONST") fail("A const declaration requires an initial value");
 
-		let varType: string = "*";
+		if (requireTerminator) consumeTerminator();
+		return { type: "VariableDeclaration", name, varType, value, modifiers };
+	}
 
-		if (next.type === "COLON") {
-			varType = expect("IDENT").value;
+	function parseBlock(): StatementNode[] {
+		expect("LBRACE");
+		const body: StatementNode[] = [];
+		while (current().type !== "RBRACE" && current().type !== "EOF") {
+			const statement = parseStatement();
+			body.push(statement);
+			if (
+				statement.type === "RepeatStatement" &&
+				statement.mode === "forever" &&
+				current().type !== "RBRACE"
+			) {
+				fail("'forever' must be the final instruction in its scope");
+			}
+		}
+		expect("RBRACE");
+		return body;
+	}
 
-			next = expectEither("ASSIGN", "SEMICOLON");
+	function parseBody(): StatementNode[] {
+		if (matchValue("then")) {
+			return current().type === "LBRACE" ? parseBlock() : [parseStatement()];
+		}
+		return current().type === "LBRACE" ? parseBlock() : [parseStatement()];
+	}
+
+	function parseStatement(): StatementNode {
+		const token = current();
+		if (token.type === "VAR" || token.type === "CONST") return parseVariable();
+		if (token.type === "FUNCTION") return parseFunction();
+		if (token.type === "MODIFIER") {
+			const modifiers = parseModifiers();
+			if (current().type === "FUNCTION") return parseFunction(modifiers);
+			fail("Modifiers can only be used on declarations");
+		}
+		if (token.type === "RETURN") return parseReturn();
+		if (token.type === "IDENT") {
+			if (isValue("if")) return parseIf();
+			if (isValue("repeat")) return parseRepeat();
+			if (isValue("forever")) return parseForever();
+			if (isValue("while")) return parseWhile();
+			if (isValue("for")) return parseFor();
+			if (isValue("wait")) return parseWait();
+			if (isValue("Broadcast")) return parseBroadcast(false);
+			if (isValue("BroadcastAndWait")) return parseBroadcast(true);
+		}
+		return parseExpressionStatement();
+	}
+
+	function parseIf(): IfStatementNode {
+		advance();
+		const negate = !!matchValue("not");
+		expect("LPAREN");
+		let condition = parseExpression();
+		expect("RPAREN");
+		if (negate) condition = { type: "UnaryExpression", operator: "!", expression: condition, prefix: true };
+
+		const then = parseBody();
+		const elseIf: IfStatementNode["elseIf"] = [];
+		let elseBody: StatementNode[] | undefined;
+		while (matchValue("else")) {
+			if (isValue("if")) {
+				const nested = parseIf();
+				elseIf.push(
+					{ condition: nested.condition, body: nested.then },
+					...nested.elseIf
+				);
+				elseBody = nested.else;
+				if (elseBody) break;
+			} else {
+				elseBody = parseBody();
+				break;
+			}
 		}
 
-		if (next.type === "ASSIGN") {
+		return { type: "IfStatement", condition, then, elseIf, else: elseBody };
+	}
+
+	function parseRepeat(): RepeatStatementNode {
+		advance();
+		let mode: RepeatStatementNode["mode"] = "times";
+		let value: ExpressionNode | undefined;
+		let condition: ExpressionNode | undefined;
+
+		if (matchValue("until")) {
+			mode = "until";
+			expect("LPAREN");
+			condition = parseExpression();
+			expect("RPAREN");
+		} else if (matchValue("while")) {
+			mode = "while";
+			expect("LPAREN");
+			condition = parseExpression();
+			expect("RPAREN");
+		} else if (matchType("LPAREN")) {
 			value = parseExpression();
-			expect("SEMICOLON");
+			expect("RPAREN");
+		} else {
+			fail("Expected repeat count or 'until' condition");
 		}
 
-		return {
-			type: "VariableDeclaration",
-			name: name.value,
-			value,
-			modifiers,
-			varType
-		};
+		return { type: "RepeatStatement", mode, value, condition, body: parseBlock() };
+	}
+
+	function parseForever(): RepeatStatementNode {
+		advance();
+		return { type: "RepeatStatement", mode: "forever", body: parseBlock() };
+	}
+
+	function parseWhile(): RepeatStatementNode {
+		advance();
+		expect("LPAREN");
+		const condition = parseExpression();
+		expect("RPAREN");
+		return { type: "RepeatStatement", mode: "while", condition, body: parseBlock() };
+	}
+
+	function parseFor(): ForStatementNode {
+		advance();
+		expect("LPAREN");
+
+		let initialization: ForStatementNode["initialization"] = null;
+		if (current().type === "VAR" || current().type === "CONST") {
+			initialization = parseVariable([], false);
+		} else if (current().type !== "SEMICOLON") {
+			initialization = parseExpression();
+		}
+		expect("SEMICOLON");
+
+		const condition = current().type === "SEMICOLON" ? null : parseExpression();
+		expect("SEMICOLON");
+		const update = current().type === "RPAREN" ? null : parseExpression();
+		expect("RPAREN");
+
+		return { type: "ForStatement", initialization, condition, update, body: parseBlock() };
+	}
+
+	function parseWait(): WaitStatementNode {
+		advance();
+		if (matchValue("until")) {
+			expect("LPAREN");
+			const condition = parseExpression();
+			expect("RPAREN");
+			consumeTerminator();
+			return { type: "WaitStatement", mode: "until", condition };
+		}
+
+		let duration: ExpressionNode | undefined;
+		let unit: ExpressionNode | undefined;
+		if (matchType("LPAREN")) {
+			if (current().type !== "RPAREN") {
+				duration = parseExpression();
+				if (matchType("COMMA")) unit = parseExpression();
+			}
+			expect("RPAREN");
+		}
+		consumeTerminator();
+		return { type: "WaitStatement", mode: "duration", duration, unit };
+	}
+
+	function parseBroadcast(wait: boolean): BroadcastStatementNode {
+		advance();
+		const message = expect("IDENT").value;
+		consumeTerminator();
+		return { type: "BroadcastStatement", message, wait };
+	}
+
+	function parseReturn(): ReturnStatementNode {
+		advance();
+		let value: ExpressionNode | undefined;
+		if (
+			current().type !== "SEMICOLON" &&
+			current().type !== "RBRACE" &&
+			current().type !== "EOF" &&
+			current().line === tokens[i - 1].line
+		) {
+			value = parseExpression();
+		}
+		consumeTerminator();
+		return { type: "ReturnStatement", value };
+	}
+
+	function parseExpressionStatement(): StatementNode {
+		const expression = parseExpression();
+		consumeTerminator();
+		return { type: "ExpressionStatement", expression };
+	}
+
+	function consumeTerminator(): void {
+		if (matchType("SEMICOLON")) return;
+		if (current().type === "RBRACE" || current().type === "EOF") return;
+		if (current().line > tokens[i - 1].line) return;
+		fail("Expected ';' or a line break");
 	}
 
 	function parseExpression(): ExpressionNode {
@@ -499,224 +461,246 @@ export function parse(tokens: Token[]): ProgramNode {
 	}
 
 	function parseAssignment(): ExpressionNode {
-
-		const left = parseAddition();
-
-		if (current().type === "ASSIGN") {
-
-			if (left.type !== "Identifier") {
-				throw new Error(
-					`Invalid assignment target at line ${current().line}, column ${current().column}`
-				);
-			}
-
-			advance();
-
+		const target = parseLogicalOr();
+		const operator = consumeOperator("=", "+=", "-=", "*=", "/=");
+		if (operator) {
 			const value = parseAssignment();
+			return { type: "AssignmentExpression", target, operator, value } as AssignmentExpressionNode;
+		}
+		return target;
+	}
 
-			return {
-				type: "AssignmentExpression",
-				target: left,
-				value
-			};
+	function parseLogicalOr(): ExpressionNode {
+		let expression = parseLogicalAnd();
+		while (consumeOperator("||")) {
+			expression = binary("||", expression, parseLogicalAnd());
+		}
+		return expression;
+	}
+
+	function parseLogicalAnd(): ExpressionNode {
+		let expression = parseEquality();
+		while (consumeOperator("&&")) {
+			expression = binary("&&", expression, parseEquality());
+		}
+		return expression;
+	}
+
+	function parseEquality(): ExpressionNode {
+		let expression = parseRelational();
+		while (true) {
+			const operator = consumeOperator("==", "!=");
+			if (!operator) break;
+			expression = binary(operator, expression, parseRelational());
+		}
+		return expression;
+	}
+
+	function parseRelational(): ExpressionNode {
+		let expression = parseAddition();
+		while (true) {
+			const operator = consumeOperator("<", ">", "<=", ">=");
+			if (!operator) break;
+			expression = binary(operator, expression, parseAddition());
 		}
 
-		return left;
+		if (isValue("is")) {
+			advance();
+			const negate = !!matchValue("not");
+			const typeName = expect("IDENT").value;
+			let bindingName: string | undefined;
+			if (current().type === "IDENT") {
+				bindingName = expect("IDENT").value;
+			}
+			const test: ExpressionNode = {
+				type: "TypeTestExpression",
+				expression,
+				typeName,
+				bindingName
+			};
+			return negate
+				? { type: "UnaryExpression", operator: "!", expression: test, prefix: true }
+				: test;
+		}
+
+		return expression;
 	}
 
 	function parseAddition(): ExpressionNode {
-
-		let left = parseMultiplication();
-
-		while (
-			current().type === "ADD" ||
-			current().type === "SUB"
-		) {
-
-			const operatorToken =
-				current() as Extract<
-					Token,
-					{ type: "ADD" } | { type: "SUB" }
-				>;
-
-			const operator = operatorToken.value;
-
-			advance();
-
-			const right = parseMultiplication();
-
-			left = {
-				type: "BinaryExpression",
-				operator,
-				left,
-				right
-			};
+		let expression = parseMultiplication();
+		while (true) {
+			const operator = consumeOperator("+", "-");
+			if (!operator) break;
+			expression = binary(operator, expression, parseMultiplication());
 		}
-
-		return left;
+		return expression;
 	}
 
 	function parseMultiplication(): ExpressionNode {
+		let expression = parseUnary();
+		while (true) {
+			const operator = consumeOperator("*", "/");
+			if (!operator) break;
+			expression = binary(operator, expression, parseUnary());
+		}
+		return expression;
+	}
 
-		let left = parsePrimary();
+	function parseUnary(): ExpressionNode {
+		const operator = consumeOperator("!", "-", "+");
+		if (operator) {
+			return { type: "UnaryExpression", operator, expression: parseUnary(), prefix: true };
+		}
+		if (matchValue("not")) {
+			return { type: "UnaryExpression", operator: "!", expression: parseUnary(), prefix: true };
+		}
+		return parsePostfix();
+	}
 
-		while (
-			current().type === "MUL" ||
-			current().type === "DIV"
-		) {
+	function parsePostfix(): ExpressionNode {
+		let expression = parsePrimary();
 
-			const operatorToken =
-				current() as Extract<
-					Token,
-					{ type: "MUL" } | { type: "DIV" }
-				>;
+		while (true) {
+			if (matchType("DOT")) {
+				expression = {
+					type: "MemberExpression",
+					target: expression,
+					name: expect("IDENT").value
+				};
+				continue;
+			}
 
-			const operator = operatorToken.value;
+			if (matchType("LBRACKET")) {
+				const index = parseExpression();
+				expect("RBRACKET");
+				expression = { type: "IndexExpression", target: expression, index };
+				continue;
+			}
 
-			advance();
+			if (matchType("LPAREN")) {
+				const args: ExpressionNode[] = [];
+				while (current().type !== "RPAREN" && current().type !== "EOF") {
+					args.push(parseExpression());
+					if (!matchType("COMMA")) break;
+				}
+				expect("RPAREN");
+				if (expression.type === "Identifier") {
+					expression = { type: "CallExpression", name: expression.name, args };
+				} else if (expression.type === "MemberExpression") {
+					expression = {
+						type: "MemberCallExpression",
+						target: expression.target,
+						name: expression.name,
+						args
+					};
+				} else {
+					fail("Only named functions and members can be called");
+				}
+				continue;
+			}
 
-			const right = parsePrimary();
+			const operator = consumeOperator("++", "--");
+			if (operator) {
+				expression = {
+					type: "UnaryExpression",
+					operator,
+					expression,
+					prefix: false
+				};
+				continue;
+			}
 
-			left = {
-				type: "BinaryExpression",
-				operator,
-				left,
-				right
-			};
+			break;
 		}
 
-		return left;
+		return expression;
 	}
 
 	function parsePrimary(): ExpressionNode {
-
 		const token = current();
 
-		switch (token.type) {
-
-			case "NUMBER":
-				advance();
-
-				return {
-					type: "NumberLiteral",
-					value: token.value
-				};
-
-			case "STRING":
-				advance();
-
-				return {
-					type: "StringLiteral",
-					value: token.value
-				};
-
-			case "LPAREN":
-				expect("LPAREN");
-
-				const expression =
-					parseExpression();
-
-				expect("RPAREN");
-
-				return expression;
-
-			case "IDENT": {
-
-				advance();
-
-				if (
-					token.type === "IDENT" &&
-					token.value === "call"
-				) {
-
-					const event =
-						expect("EVENT");
-
-					return {
-						type: "EventCallExpression",
-						name: event.value
-					};
-				}
-
-				if (current().type === "LPAREN") {
-
-					expect("LPAREN");
-
-					const args: ExpressionNode[] = [];
-
-					while (
-						current().type !== "RPAREN" &&
-						current().type !== "EOF"
-					) {
-
-						args.push(
-							parseExpression()
-						);
-
-						if (current().type === "COMMA") {
-							advance();
-						}
-					}
-
-					expect("RPAREN");
-
-					return {
-						type: "CallExpression",
-						name: token.value,
-						args
-					};
-				}
-
-				return {
-					type: "Identifier",
-					name: token.value
-				};
-			}
-
-			case "empty":
-				advance();
-				return {
-					type: "empty",
-					value: null
-				};
-
-			case "FUNCTION":
-				return parseFunctionLiteral();
-
-			case "MODIFIER": {
-
-				const modifiers = parseModifiers();
-
-				if (current().type === "FUNCTION") {
-
-					const func = parseFunctionLiteral(modifiers);
-
-					return func;
-				}
-
-				throw new Error(
-					`Unexpected modifier, only "strict" supported here. ${modifiers.join(", ")}`
-				);
-			}
-
-			default:
-				throw new Error(
-					`Unexpected token ${token.type} at line ${token.line}, column ${token.column}`
-				);
+		if (token.type === "NUMBER") {
+			advance();
+			return { type: "NumberLiteral", value: token.value };
 		}
+		if (token.type === "STRING") {
+			advance();
+			return { type: "StringLiteral", value: token.value };
+		}
+		if (token.type === "empty") {
+			advance();
+			return { type: "empty", value: null };
+		}
+		if (token.type === "LPAREN") {
+			advance();
+			const expression = parseExpression();
+			expect("RPAREN");
+			return expression;
+		}
+		if (token.type === "LBRACE") return parseObjectLiteral();
+		if (token.type === "FUNCTION") return parseFunctionLiteral();
+		if (token.type === "MODIFIER") {
+			const modifiers = parseModifiers();
+			if (current().type === "FUNCTION") return parseFunctionLiteral(modifiers);
+			fail("A modifier here must precede a function literal");
+		}
+		if (token.type === "IDENT") {
+			advance();
+			if (token.value === "call") {
+				const event = expect("EVENT");
+				const name = canonicalEventName(event.value);
+				if (!name) fail(`Not a valid event '${event.value}'`);
+				const args = parseOptionalCallArguments();
+				return {
+					type: "EventCallExpression",
+					name: name === "Refresh" ? "refresh" : name,
+					args
+				};
+			}
+			if (token.value === "true" || token.value === "false") {
+				return { type: "BooleanLiteral", value: token.value === "true" };
+			}
+			if (token.value === "null") return { type: "empty", value: null };
+			return { type: "Identifier", name: token.value };
+		}
+
+		fail(`Unexpected token ${token.type}`);
 	}
 
-	function parseReturn(): ReturnStatementNode {
+	function parseOptionalCallArguments(): ExpressionNode[] {
+		if (!matchType("LPAREN")) return [];
+		const args: ExpressionNode[] = [];
+		while (current().type !== "RPAREN" && current().type !== "EOF") {
+			args.push(parseExpression());
+			if (!matchType("COMMA")) break;
+		}
+		expect("RPAREN");
+		return args;
+	}
 
-		expect("RETURN");
+	function parseObjectLiteral(): ExpressionNode {
+		expect("LBRACE");
+		const properties: { name: string; value: ExpressionNode }[] = [];
+		while (current().type !== "RBRACE" && current().type !== "EOF") {
+			const key = current().type === "STRING"
+				? (advance() as Extract<Token, { type: "STRING" }>).value
+				: expect("IDENT").value;
+			expect("COLON");
+			properties.push({ name: key, value: parseExpression() });
+			if (!matchType("COMMA")) break;
+		}
+		expect("RBRACE");
+		return { type: "ObjectLiteral", properties };
+	}
 
-		const value = parseExpression();
+	function consumeOperator(...operators: string[]): string | undefined {
+		const token = current();
+		if (token.type !== "OP" || !operators.includes(token.value)) return undefined;
+		advance();
+		return token.value;
+	}
 
-		expect("SEMICOLON");
-
-		return {
-			type: "ReturnStatement",
-			value
-		};
+	function binary(operator: string, left: ExpressionNode, right: ExpressionNode): ExpressionNode {
+		return { type: "BinaryExpression", operator, left, right };
 	}
 }

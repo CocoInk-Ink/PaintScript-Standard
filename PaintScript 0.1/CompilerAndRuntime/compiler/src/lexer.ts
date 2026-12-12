@@ -109,6 +109,25 @@ export function lex(source: string): Token[] {
 			continue;
 		}
 
+		const operator = [
+			"==", "!=", "<=", ">=", "&&", "||",
+			"++", "--", "+=", "-=", "*=", "/=",
+			"!", "+", "-", "*", "/", "=", "<", ">"
+		].find(value => source.startsWith(value, i));
+
+		if (operator) {
+			tokens.push({
+				type: "OP",
+				value: operator,
+				line,
+				column,
+				position: i
+			});
+			i += operator.length;
+			column += operator.length;
+			continue;
+		}
+
 		// PaintScript options like version and current sprite.
 		if (c === "#") {
 			const startLine = line;
@@ -278,13 +297,21 @@ export function lex(source: string): Token[] {
 
 			let value = "";
 
-			while (
-				i < source.length &&
-				(isDigit(source[i]) || source[i] === ".")
-			) {
+			while (i < source.length && isDigit(source[i])) {
 				value += source[i];
 				i++;
 				column++;
+			}
+
+			if (source[i] === "." && isDigit(source[i + 1] ?? "")) {
+				value += source[i];
+				i++;
+				column++;
+				while (i < source.length && isDigit(source[i])) {
+					value += source[i];
+					i++;
+					column++;
+				}
 			}
 
 			tokens.push({
@@ -320,6 +347,15 @@ export function lex(source: string): Token[] {
 				case "var":
 					tokens.push({
 						type: "VAR",
+						line: startLine,
+						column: startColumn,
+						position: startPosition
+					});
+					break;
+
+				case "const":
+					tokens.push({
+						type: "CONST",
 						line: startLine,
 						column: startColumn,
 						position: startPosition
@@ -460,6 +496,26 @@ export function lex(source: string): Token[] {
 				});
 				break;
 
+			case "[":
+				tokens.push({
+					type: "LBRACKET",
+					value: "[",
+					line,
+					column,
+					position: i
+				});
+				break;
+
+			case "]":
+				tokens.push({
+					type: "RBRACKET",
+					value: "]",
+					line,
+					column,
+					position: i
+				});
+				break;
+
 			case ":":
 				tokens.push({
 					type: "COLON",
@@ -490,50 +546,10 @@ export function lex(source: string): Token[] {
 				});
 				break;
 
-			case "=":
+			case ".":
 				tokens.push({
-					type: "ASSIGN",
-					value: "=",
-					line,
-					column,
-					position: i
-				});
-				break;
-
-			case "+":
-				tokens.push({
-					type: "ADD",
-					value: "+",
-					line,
-					column,
-					position: i
-				});
-				break;
-
-			case "-":
-				tokens.push({
-					type: "SUB",
-					value: "-",
-					line,
-					column,
-					position: i
-				});
-				break;
-
-			case "*":
-				tokens.push({
-					type: "MUL",
-					value: "*",
-					line,
-					column,
-					position: i
-				});
-				break;
-
-			case "/":
-				tokens.push({
-					type: "DIV",
-					value: "/",
+					type: "DOT",
+					value: ".",
 					line,
 					column,
 					position: i
