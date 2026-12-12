@@ -1,0 +1,59 @@
+#PaintScript 0.1
+#Sprite Sprite_1
+
+// Every file is inside of a sprite object and can access
+// sprite items with the "this" keyword.
+
+@Start {
+	this.show();
+	this.goTo(0, 0); // Go to center
+	this.say("Hello, World! :)");
+
+	call @refresh; // Refresh screen to show updates.
+	wait(3, "seconds"); // wait(3000), wait(3000, "milliseconds");
+
+	this.say(""); // Hide speech bubble
+
+	hide(); // this.hide() Hide sprite
+
+	// Draw a red crosshair that follows the mouse:
+
+	var Amount = 10;
+
+	setPenSize(Amount / 10);
+	setPenColor(Colors.Red);
+
+
+	forever {
+		clear();
+
+		center();
+		moveXBy(Amount);
+
+		center();
+		moveXBy(negative(Amount)); // "negative" and "positive" keywords convert to respected types.
+
+		center();
+		moveYBy(Amount);
+
+		center();
+		moveYBy(Amount);
+
+		penUp();
+
+		call @refresh;
+	}
+}
+
+private function clear() {
+	this.penUp();
+	this.clearPen();
+	this.penDown();
+}
+
+// Go back to mouse pointer
+private function center() {
+	penUp(); // "this" does not need to be used at all, can do this directly too.
+	this.gotoMousePointer();
+	this.penDown();
+}

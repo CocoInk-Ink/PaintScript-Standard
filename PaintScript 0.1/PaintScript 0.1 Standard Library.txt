@@ -1,0 +1,82 @@
+This is the full standard library of PaintScript 0.1:
+
+class DIItem {
+	friend child "Sprite"; // Allow Sprite to access hidden properties.
+
+	hidden var _x:int;
+	hidden var _y:int;
+	hidden var _direction:int = 90; // In degrees
+	hidden var _size:int = 100; // Percentage of normal
+	hidden var _name:String;
+	hidden var _instanceName:String;
+
+	public friend get function x() -> return _x;
+	public friend set function x(value) {
+		if (value > stage.width / 2) value = stage.width / 2;
+		if (value < negative(stage.width / 2)) value = negative(stage.width / 2);
+		
+		if (isPenDown) {
+			pen.drawline(_x, value);
+		}
+	}
+
+	public friend function get y() -> return _y;
+	public friend function set y(value) {
+		if (value > stage.height / 2) value = stage.height / 2;
+		if (value < negative(stage.height / 2)) value = negative(stage.height / 2);
+	}
+
+	hidden var pen:Pen = new();
+	hidden var isPenDown:Boolean = false;
+
+	public friend function penDown() {
+		isPenDown = true;
+	}
+
+	public friend function penUp() {
+		isPenDown false;
+	}
+
+	public strict friend function setPenSize(size:int) {
+		pen.size = size;
+	}
+};
+
+class SkinElement extends DIItem {};
+class ImageElement extends SkinElement {};
+class VideoElement extends SkinElement {};
+class TextElement extends SkinElement {};
+
+class Skin {
+	private var elements:Array<SkinElement>;
+}
+
+class Sprite extends DIItem {
+	hidden var speech:String;
+	hidden var isShowing:Boolean = true;
+
+	public function refresh() {
+		call @refresh;
+	}
+
+	public friend function say() { speech = empty; }
+	public friend function say(text:String) { speech = text; }
+	public friend function say(text:String, length:int) {
+		say(text);
+		refresh();
+		this.wait(length);
+		say();
+	}
+	public friend function say(item) {
+		say(item.toString());
+	}
+	public friend function say(item, length:int) {
+		say(item);
+		refresh();
+		this.wait(length);
+		say();
+	}
+	public function say(...args) {
+		say(args.last);
+	}
+}
