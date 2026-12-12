@@ -15,8 +15,35 @@ type Instruction = {
 	fields: Record<string, unknown>;
 };
 
+type EventFilterInstruction = {
+	op: "comparator";
+	args: string[];
+};
+
+type EventInstruction = Instruction | EventFilterInstruction;
+
 function literal(type: string, value: unknown) {
 	return { kind: "literal", type, value };
+}
+
+function staticValue(expression: ExpressionNode): unknown {
+	switch (expression.type) {
+		case "NumberLiteral":
+		case "StringLiteral":
+		case "BooleanLiteral":
+			return expression.value;
+		case "empty":
+			return null;
+		case "ObjectLiteral": {
+			const value: Record<string, unknown> = {};
+			for (const property of expression.properties) {
+				value[property.name] = staticValue(property.value);
+			}
+			return value;
+		}
+		default:
+			return null;
+	}
 }
 
 function memberName(instanceName: string, method: string) {
@@ -139,15 +166,34 @@ function toCallInstruction(
 	};
 }
 
-function variableMetadata(variable: VariableDeclarationNode, instanceName: string) {
+function variableMetadata(variable: VariableDeclarationNode) {
 	return {
 		name: variable.name,
 		type: variable.varType,
-		value: expressionToIR(variable.value, instanceName),
+		value: {
+			type: variable.varType,
+			value: staticValue(variable.value)
+		},
 		isPublic: variable.modifiers.includes("public"),
 		isPrivate: variable.modifiers.includes("private"),
 		isConst: variable.modifiers.includes("const")
 	};
+}
+
+function assignmentTarget(expression: ExpressionNode, instanceName: string): unknown {
+	if (expression.type === "Identifier") return expression.name;
+
+	if (expression.type === "MemberExpression") {
+		const target = expression.target.type === "Identifier" && expression.target.name === "this"
+			? instanceName
+			: expression.target.type === "Identifier"
+				? expression.target.name
+				: null;
+
+		if (target !== null) return { target, method: expression.name };
+	}
+
+	return expressionToIR(expression, instanceName);
 }
 
 function typeBinding(statement: StatementNode, instanceName: string): Instruction[] {
@@ -195,34 +241,48 @@ function statementToIR(
 				fields: functionMetadata(statement, instanceName, functionNames)
 			};
 		case "IfStatement":
-			return {
-				op: "if",
-				fields: {
-					condition: expressionToIR(statement.condition, instanceName),
-					then: [
-						...typeBinding(statement, instanceName),
-						...statement.then.map(child => statementToIR(child, instanceName, functionNames))
-					],
-					else_if: statement.elseIf.map(branch => ({
-						condition: expressionToIR(branch.condition, instanceName),
-						code: branch.body.map(child => statementToIR(child, instanceName, functionNames))
-					})),
-					else: (statement.else ?? []).map(child =>
-						statementToIR(child, instanceName, functionNames)
-					)
+			{
+				let otherwise = (statement.else ?? []).map(child =>
+					statementToIR(child, instanceName, functionNames)
+				);
+				for (let i = statement.elseIf.length - 1; i >= 0; i--) {
+					const branch = statement.elseIf[i];
+					otherwise = [{
+						op: "if",
+						fields: {
+							condition: expressionToIR(branch.condition, instanceName),
+							then: branch.body.map(child =>
+								statementToIR(child, instanceName, functionNames)
+							),
+							else: otherwise
+						}
+					}];
 				}
-			};
+
+				return {
+					op: "if",
+					fields: {
+						condition: expressionToIR(statement.condition, instanceName),
+						then: [
+							...typeBinding(statement, instanceName),
+							...statement.then.map(child => statementToIR(child, instanceName, functionNames))
+						],
+						else: otherwise
+					}
+				};
+			}
 		case "RepeatStatement":
 			return {
 				op: "repeat",
 				fields: {
 					mode: statement.mode,
-					value: statement.value
-						? expressionToIR(statement.value, instanceName)
-						: null,
-					condition: statement.condition
-						? expressionToIR(statement.condition, instanceName)
-						: null,
+					condition: statement.mode === "times"
+						? statement.value
+							? expressionToIR(statement.value, instanceName)
+							: null
+						: statement.condition
+							? expressionToIR(statement.condition, instanceName)
+							: null,
 					body: statement.body.map(child => statementToIR(child, instanceName, functionNames))
 				}
 			};
@@ -287,12 +347,19 @@ function statementToIR(
 				};
 			}
 			if (expression.type === "AssignmentExpression") {
+				const right = expressionToIR(expression.value, instanceName);
 				return {
 					op: "assign",
 					fields: {
-						target: expressionToIR(expression.target, instanceName),
-						operator: expression.operator,
-						value: expressionToIR(expression.value, instanceName)
+						name: assignmentTarget(expression.target, instanceName),
+						value: expression.operator === "="
+							? right
+							: {
+								kind: "binary",
+								op: expression.operator.slice(0, -1),
+								left: expressionToIR(expression.target, instanceName),
+								right
+							}
 					}
 				};
 			}
@@ -364,15 +431,11 @@ function compileProgram(program: ProgramNode, spriteName: string, instanceName: 
 	const globalFunctions: Record<string, ReturnType<typeof functionMetadata>> = {};
 	const variables: Record<string, ReturnType<typeof variableMetadata>> = {};
 	const compiledFunctions: Record<string, ReturnType<typeof functionMetadata>> = {};
-	const events: Record<string, {
-		params: { name: string; type: string; defaultValue: unknown }[];
-		filters: unknown[];
-		code: Instruction[];
-	}[]> = {};
+	const events: Record<string, EventInstruction[][]> = {};
 
 	for (const declaration of declarations) {
 		if (declaration.type === "VariableDeclaration") {
-			const output = variableMetadata(declaration, instanceName);
+			const output = variableMetadata(declaration);
 			if (declaration.modifiers.includes("global")) {
 				globalVariables[declaration.name] = output;
 			} else {
@@ -388,19 +451,18 @@ function compileProgram(program: ProgramNode, spriteName: string, instanceName: 
 		} else {
 			const key = eventName(declaration);
 			events[key] ??= [];
-			events[key].push({
-				params: declaration.params.map(parameter => ({
-					name: parameter.name,
-					type: parameter.paramType,
-					defaultValue: parameter.defaultValue
-						? expressionToIR(parameter.defaultValue, instanceName)
-						: null
-				})),
-				filters: declaration.filters.map(filter => expressionToIR(filter, instanceName)),
-				code: declaration.body.map(statement =>
+			const filters = declaration.filters.map(filter => {
+				if (filter.type === "Identifier") return filter.name;
+				if (filter.type === "StringLiteral") return filter.value;
+				if (filter.type === "MemberExpression") return filter.name;
+				throw new Error(`Unsupported event filter for '${key}'.`);
+			});
+			events[key].push([
+				...(filters.length > 0 ? [{ op: "comparator" as const, args: filters }] : []),
+				...declaration.body.map(statement =>
 					statementToIR(statement, instanceName, functionNames)
 				)
-			});
+			]);
 		}
 	}
 
