@@ -9,6 +9,7 @@ import {
 	VariableDeclarationNode
 } from "./ast";
 import { parse } from "./parser";
+import { analyzeScript } from "./analyze";
 
 type Instruction = {
 	op: string;
@@ -481,7 +482,7 @@ export function compilePaintScript(
 	spriteName: string,
 	instanceName: string,
 	source: string,
-	filename = "script.pxs"
+	filename: string
 ): string {
 	try {
 		const program = parse(lex(source));
@@ -502,3 +503,10 @@ export function compilePaintScript(
 		return `!Error! Failed to compile PaintScript source (${filename}): ${message}`;
 	}
 }
+
+export function analyzeFile(spriteName: string,
+	instanceName: string,
+	source: string,
+	filename: string):string {
+		return analyzeScript(spriteName, instanceName, source, filename);
+	}

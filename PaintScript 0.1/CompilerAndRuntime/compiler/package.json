@@ -8,7 +8,12 @@
   "main": "build/compiler.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "tsc && webpack --config webpack.config.js",
     "prestart": "tsc",
     "start": "node build/compiler.js"
+  },
+  "devDependencies": {
+    "webpack": "^5.113.0",
+    "webpack-cli": "^6.0.1"
   }
 }

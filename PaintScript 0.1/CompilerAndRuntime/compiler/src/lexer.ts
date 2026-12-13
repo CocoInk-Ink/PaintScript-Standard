@@ -5,6 +5,7 @@
 // @ts-ignore
 
 import type { Token } from "./tokens.js";
+import { ParseError } from "./parseError.js";
 
 function isDigit(c: string): boolean {
 	return c >= "0" && c <= "9";
@@ -43,6 +44,9 @@ export function lex(source: string): Token[] {
 	let column = 1;
 
 	let terminated = true;
+	let stringStartLine = 1;
+	let stringStartColumn = 1;
+	let stringStartPosition = 0;
 
 	while (i < source.length) {
 		const c = source[i];
@@ -82,6 +86,9 @@ export function lex(source: string): Token[] {
 			c === "/" &&
 			source[i + 1] === "*"
 		) {
+			const startLine = line;
+			const startColumn = column;
+			const startPosition = i;
 			i += 2;
 			column += 2;
 
@@ -100,7 +107,12 @@ export function lex(source: string): Token[] {
 			}
 
 			if (i >= source.length) {
-				throw new Error("Unterminated multi-line comment");
+				throw new ParseError(
+					"Unterminated multi-line comment",
+					startLine,
+					startColumn,
+					Math.max(source.length - startPosition, 1)
+				);
 			}
 
 			i += 2;
@@ -232,6 +244,9 @@ export function lex(source: string): Token[] {
 			const startPosition = i;
 
 			terminated = false;
+			stringStartLine = startLine;
+			stringStartColumn = startColumn;
+			stringStartPosition = startPosition;
 
 			const quote = c;
 
@@ -248,8 +263,11 @@ export function lex(source: string): Token[] {
 					column++;
 
 					if (i >= source.length)
-						throw new Error(
-							`Invalid escape sequence at line ${line}, column ${column}`
+						throw new ParseError(
+							`Invalid escape sequence at line ${line}, column ${column}`,
+							line,
+							column,
+							1
 						);
 
 					value += source[i];
@@ -557,8 +575,11 @@ export function lex(source: string): Token[] {
 				break;
 
 			default:
-				throw new Error(
-					`Unexpected character '${c}' at line ${line}, column ${column}`
+				throw new ParseError(
+					`Unexpected character '${c}' at line ${line}, column ${column}`,
+					line,
+					column,
+					1
 				);
 		}
 
@@ -567,8 +588,11 @@ export function lex(source: string): Token[] {
 	}
 
 	if (!terminated) {
-		throw new Error(
-			`Unterminated string literal`
+		throw new ParseError(
+			"Unterminated string literal",
+			stringStartLine,
+			stringStartColumn,
+			Math.max(source.length - stringStartPosition, 1)
 		);
 	}
 

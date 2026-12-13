@@ -1,4 +1,5 @@
 import type { Token } from "./tokens.js";
+import { ParseError } from "./parseError.js";
 import {
 	AssignmentExpressionNode,
 	BroadcastStatementNode,
@@ -34,8 +35,11 @@ export function parse(tokens: Token[]): ProgramNode {
 	function expect<T extends Token["type"]>(type: T): Extract<Token, { type: T }> {
 		const token = current();
 		if (token.type !== type) {
-			throw new Error(
-				`Expected ${type}, got ${token.type} at line ${token.line}, column ${token.column}`
+			throw new ParseError(
+				`Expected ${type}, got ${token.type} at line ${token.line}, column ${token.column}`,
+				token.line,
+				token.column,
+				tokenLength(token)
 			);
 		}
 		advance();
@@ -60,7 +64,18 @@ export function parse(tokens: Token[]): ProgramNode {
 
 	function fail(message: string): never {
 		const token = current();
-		throw new Error(`${message} at line ${token.line}, column ${token.column}`);
+		throw new ParseError(
+			`${message} at line ${token.line}, column ${token.column}`,
+			token.line,
+			token.column,
+			tokenLength(token)
+		);
+	}
+
+	function tokenLength(token: Token): number {
+		return "value" in token && typeof token.value === "string"
+			? Math.max(token.value.length, 1)
+			: 1;
 	}
 
 	const options: ProgramNode["options"] = [];

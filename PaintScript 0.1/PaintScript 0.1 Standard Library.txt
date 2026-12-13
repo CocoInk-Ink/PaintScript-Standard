@@ -10,13 +10,15 @@ class DIItem {
 	hidden var _name:String;
 	hidden var _instanceName:String;
 
+	public strict function DIItem(name:String, instanceName:String, size:int, direction:int) {}
+
 	public friend get function x() -> return _x;
 	public friend set function x(value) {
 		if (value > stage.width / 2) value = stage.width / 2;
 		if (value < negative(stage.width / 2)) value = negative(stage.width / 2);
 		
 		if (isPenDown) {
-			pen.drawline(_x, value);
+			pen.drawLine(_x, value);
 		}
 	}
 
@@ -44,7 +46,11 @@ class DIItem {
 
 class SkinElement extends DIItem {};
 class ImageElement extends SkinElement {};
-class VideoElement extends SkinElement {};
+class VideoElement extends SkinElement {
+	private var frames:Array<Frame> = new();
+
+	public strict function VideoElement() {}
+};
 class TextElement extends SkinElement {};
 
 class Skin {
